@@ -11,6 +11,8 @@ public sealed class AppSettings
     public double? WindowLeft { get; set; }
     public double? WindowTop { get; set; }
     public bool IsMaximized { get; set; }
+    public DateTimeOffset? LastUpToDateUtc { get; set; }
+    public bool CheckForUpdatesOnStartup { get; set; } = true;
     public bool DarkMode { get; set; }
 
     // 设备连接设置

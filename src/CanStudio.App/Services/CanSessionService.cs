@@ -20,6 +20,18 @@ public sealed class CanSessionService : IAsyncDisposable
     private long _sent;
     private long _sequence;
     private bool _running;
+    private readonly SemaphoreSlim _connectionGate = new(1, 1);
+
+    // 同时拦住桌面与本机 API 发起的连接，直到安装失败或程序退出。
+    public bool TryReserveUpdate()
+    {
+        if (!_connectionGate.Wait(0)) return false;
+        if (_driver is null && !_running) return true;
+        _connectionGate.Release();
+        return false;
+    }
+
+    public void CancelUpdateReservation() => _connectionGate.Release();
     private string? _error;
 
     public event EventHandler<CanFrame>? FrameReceived;
@@ -48,6 +60,13 @@ public sealed class CanSessionService : IAsyncDisposable
     }
 
     public async Task ConnectAsync(CanConnectionSettings settings, CancellationToken cancellationToken = default)
+    {
+        if (!_connectionGate.Wait(0)) throw new InvalidOperationException("正在连接设备或安装更新。");
+        try { await ConnectCoreAsync(settings, cancellationToken); }
+        finally { _connectionGate.Release(); }
+    }
+
+    private async Task ConnectCoreAsync(CanConnectionSettings settings, CancellationToken cancellationToken)
     {
         await DisconnectAsync(cancellationToken);
         ResetCapture();

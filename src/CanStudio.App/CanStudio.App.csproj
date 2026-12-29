@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
+    <Version>1.1.0</Version>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net8.0-windows</TargetFramework>
     <UseWPF>true</UseWPF>
@@ -16,6 +17,7 @@
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
   </ItemGroup>
   <ItemGroup>
+    <EmbeddedResource Include="Services\InstallUpdate.ps1" />
     <Resource Include="Assets\CanStudio.ico" />
     <Resource Include="Assets\CanStudioLogo.png" />
     <Content Condition="Exists('drivers\Ginkgo_Driver.dll')" Include="drivers\Ginkgo_Driver.dll" CopyToOutputDirectory="PreserveNewest" />

@@ -6,6 +6,22 @@ Windows CAN 总线调试工具，支持 Ginkgo、虚拟总线、报文记录与�
 
 **[下载 Windows 版](https://github.com/yuany3566-oss/CANStudio/releases/latest/download/CANStudio-win-x64.zip)** · [版本记录](https://github.com/yuany3566-oss/CANStudio/releases) · [反馈问题](https://github.com/yuany3566-oss/CANStudio/issues) · [参与开发](CONTRIBUTING.md)
 
+## 高级筛选
+
+在“高级筛选”中勾选报文缓存或已加载 DBC 中的帧 ID，点击“应用筛选”。勾选条件之间为“或”，区分标准帧、扩展帧、数据帧和远程帧。点击“+”可补充手动条件，启用空 ID 会匹配该格式和类型的所有帧。清除筛选可恢复显示。
+
+## 桌面自动更新
+
+主窗口启动时在后台检查 yuany3566-oss/CANStudio 的最新正式 Release。有新版本时右上角显示“更新至 v…”。点击按钮可手动检查，右键可关闭启动检查。未发布、离线或检查失败不影响采集。更新检查只查询版本，不上传报文、DBC、配置或设备信息。
+
+优先通过 GitHub Releases 的 /releases/latest 链接识别正式标签，从同一个标签读取 SHA256SUMS.txt 和安装包长度。发布页访问失败时才回退到 REST API，不需要令牌或独立服务器。校验清单格式错误时停止更新。确认没有新版后，6 小时内启动会跳过重复检查，手动检查不受影响。
+
+1. 先导出需要保留的报文，停止发送并断开设备。点击更新按钮确认下载。下载结束时如果设备已经重新连接，安装会取消。
+2. 程序校验同一版本的 SHA-256 摘要、文件长度和程序集版本，然后保存设置、退出、替换 win-x86 目录并重新启动。哈希用于检查文件完整性，不代替发布者签名。更新源的发布权限应严格管理。
+3. 原目录保留为同级的 `.canstudio-<随机编号>.previous`。如果新进程在确认启动之前退出，安装组件会尝试恢复旧目录。若启动超过 30 秒仍未确认，不强制结束进程，请检查同级 .log 文件。手动恢复前请退出所有相关进程，先将当前 win-x86 改名保留，再将备份改名为 win-x86。
+
+更新范围仅为桌面端及 driver-host。请将自定义文件放在 win-x86 之外。设置位于 %LOCALAPPDATA%\CanStudio，外部 DBC、发送列表和命令行工具不随桌面包替换。仅当维护者发布配套的桌面升级包时才可自动安装。[发布步骤](CONTRIBUTING.md#桌面升级包)。
+
 ## Agent API 快速上手
 
 **通过本机 HTTP API，Codex、Claude Code 等可执行本地命令的 Agent 可以直接控制 CANStudio**，支持CAN 报文采集、单帧发送、实时订阅和 CSV 导出。桌面端负责设备通信，Agent 用 HTTP 请求执行操作并读取 JSON 结果。普通脚本也可使用同一接口。

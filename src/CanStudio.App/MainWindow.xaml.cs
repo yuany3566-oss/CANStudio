@@ -42,7 +42,9 @@ public partial class MainWindow : Window
     private long _lastDisplayedTxCount = -1;
     private int _lastDisplayedVisibleCount = -1;
     private string _searchFilter = string.Empty;
-    private CompiledFilterRule[] _compiledAdvancedFilters = [];
+    private readonly AdvancedFilterService _filter = new();
+    private readonly List<AdvancedFilterItem> _savedFilters = [];
+    private readonly HashSet<AdvancedFilterItem> _suggestedFilters = [];
     private bool _darkMode;
     private bool _advancedFilterEnabled;
     private bool _hideTxFrames;
@@ -62,8 +64,6 @@ public partial class MainWindow : Window
     private int? _preferredDeviceIndex;
     private string? _preferredDeviceSerial;
     private readonly List<CurveSeriesData> _curveSeriesData = [];
-
-    private readonly record struct CompiledFilterRule(bool Extended, bool Remote, uint? Id);
 
     public ObservableCollection<CurveSeriesConfig> CurveItems { get; } = [];
     public ObservableCollection<DbcMessage> DbcMessages { get; } = [];
@@ -93,10 +93,7 @@ public partial class MainWindow : Window
     ];
     public IReadOnlyList<string> FrameFormats { get; } = ["标准帧", "扩展帧"];
     public IReadOnlyList<string> FrameTypes { get; } = ["数据帧", "远程帧"];
-    public ObservableCollection<AdvancedFilterItem> AdvancedFilterItems { get; } =
-    [
-        new() { FrameFormat = "标准帧", FrameType = "数据帧" }
-    ];
+    public ObservableCollection<AdvancedFilterItem> AdvancedFilterItems { get; } = [];
 
     public MainWindow()
     {
@@ -163,11 +160,13 @@ public partial class MainWindow : Window
     private void MainWindow_ContentRendered(object? sender, EventArgs e)
     {
         ContentRendered -= MainWindow_ContentRendered;
+        OnUpdateStartup();
         if (_restoreMaximized) WindowState = WindowState.Maximized;
     }
 
     private async void MainWindow_Closing(object? sender, CancelEventArgs e)
     {
+        if (_installStarting) { e.Cancel = true; return; }
         if (_closing) return;
         e.Cancel = true;
         _closing = true;
@@ -571,6 +570,8 @@ public partial class MainWindow : Window
     {
         if (restoreWindowGeometry)
         {
+            AutoUpdateMenu.IsChecked = settings.CheckForUpdatesOnStartup;
+            _lastUpToDateUtc = settings.LastUpToDateUtc;
             if (double.IsFinite(settings.WindowWidth) && settings.WindowWidth >= MinWidth) Width = settings.WindowWidth;
             if (double.IsFinite(settings.WindowHeight) && settings.WindowHeight >= MinHeight) Height = settings.WindowHeight;
             if (settings.WindowLeft.HasValue && settings.WindowTop.HasValue &&
@@ -657,21 +658,19 @@ public partial class MainWindow : Window
         AdvancedItems.Clear();
         foreach (var item in (settings.AdvancedItems ?? []).Take(999)) AdvancedItems.Add(item);
         RenumberAdvancedItems();
-        if (settings.AdvancedFilterItems is not null)
+        _savedFilters.Clear();
+        foreach (var item in (settings.AdvancedFilterItems ?? []).OfType<AdvancedFilterItem>().Take(999))
         {
-            AdvancedFilterItems.Clear();
-            foreach (var item in settings.AdvancedFilterItems.OfType<AdvancedFilterItem>().Take(999))
+            _savedFilters.Add(new AdvancedFilterItem
             {
-                AdvancedFilterItems.Add(new AdvancedFilterItem
-                {
-                    FrameFormat = item.FrameFormat == "扩展帧" ? "扩展帧" : "标准帧",
-                    FrameType = item.FrameType == "远程帧" ? "远程帧" : "数据帧",
-                    Id = item.Id ?? string.Empty
-                });
-            }
+                Enabled = settings.AdvancedFilterEnabled == true && item.Enabled,
+                FrameFormat = item.FrameFormat == "扩展帧" ? "扩展帧" : "标准帧",
+                FrameType = item.FrameType == "远程帧" ? "远程帧" : "数据帧",
+                Id = item.Id ?? string.Empty
+            });
         }
-        _advancedFilterEnabled = settings.AdvancedFilterEnabled == true && AdvancedFilterItems.Count > 0;
-        CompileAdvancedFilters();
+        _filter.Compile(_savedFilters);
+        _advancedFilterEnabled = _filter.Count > 0;
         SetToggleStyle(AdvancedFilterButton, _advancedFilterEnabled);
         OperationTabControl.SelectedIndex = settings.OperationTabIndex is 0 or 1 or 2 ? settings.OperationTabIndex : 0;
         if (!string.IsNullOrWhiteSpace(settings.DbcFilePath) && File.Exists(settings.DbcFilePath))
@@ -720,6 +719,8 @@ public partial class MainWindow : Window
             WindowLeft = double.IsFinite(bounds.Left) ? bounds.Left : null,
             WindowTop = double.IsFinite(bounds.Top) ? bounds.Top : null,
             IsMaximized = WindowState == WindowState.Maximized,
+            CheckForUpdatesOnStartup = AutoUpdateMenu.IsChecked,
+            LastUpToDateUtc = _lastUpToDateUtc,
             DarkMode = _darkMode,
             DriverTag = SelectedDriver(),
             DeviceIndex = selectedDevice?.Index ?? _preferredDeviceIndex,
@@ -751,12 +752,7 @@ public partial class MainWindow : Window
                 Note = item.Note
             }).ToList(),
             AdvancedFilterEnabled = _advancedFilterEnabled,
-            AdvancedFilterItems = AdvancedFilterItems.Select(item => new AdvancedFilterItem
-            {
-                FrameFormat = item.FrameFormat,
-                FrameType = item.FrameType,
-                Id = item.Id
-            }).ToList(),
+            AdvancedFilterItems = _savedFilters.Select(CloneFilter).ToList(),
             OperationTabIndex = OperationTabControl.SelectedIndex is 0 or 1 or 2 ? OperationTabControl.SelectedIndex : 0,
             DbcFilePath = _dbcFilePath,
             DbcEnabled = _dbcEnabled,
@@ -962,51 +958,12 @@ public partial class MainWindow : Window
     {
         if (_hideTxFrames && frame.Direction == FrameDirection.Tx) return false;
         if (_hideRxFrames && frame.Direction == FrameDirection.Rx) return false;
-        if (_advancedFilterEnabled && !MatchesCompiledAdvancedFilter(frame)) return false;
+        if (_advancedFilterEnabled && !_filter.Matches(frame)) return false;
         if (_searchFilter.Length == 0) return true;
         return frame.IdText.Contains(_searchFilter, StringComparison.OrdinalIgnoreCase) ||
                frame.DataText.Contains(_searchFilter, StringComparison.OrdinalIgnoreCase) ||
                frame.DirectionText.Contains(_searchFilter, StringComparison.OrdinalIgnoreCase) ||
                (_dbcEnabled && frame.DbcText.Contains(_searchFilter, StringComparison.OrdinalIgnoreCase));
-    }
-
-    private bool MatchesCompiledAdvancedFilter(CanFrame frame)
-    {
-        var rules = _compiledAdvancedFilters;
-        for (var i = 0; i < rules.Length; i++)
-        {
-            ref readonly var rule = ref rules[i];
-            if (rule.Extended == frame.Extended &&
-                rule.Remote == frame.Remote &&
-                (rule.Id is null || rule.Id.Value == frame.Id))
-            {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private void CompileAdvancedFilters()
-    {
-        if (AdvancedFilterItems.Count == 0)
-        {
-            _compiledAdvancedFilters = [];
-            return;
-        }
-        var compiled = new List<CompiledFilterRule>(AdvancedFilterItems.Count);
-        foreach (var item in AdvancedFilterItems)
-        {
-            var idText = item.Id.Trim().Replace("0x", "", StringComparison.OrdinalIgnoreCase);
-            uint? parsedId = null;
-            if (!string.IsNullOrWhiteSpace(idText))
-            {
-                if (!uint.TryParse(idText, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var id))
-                    continue;
-                parsedId = id;
-            }
-            compiled.Add(new CompiledFilterRule(item.FrameFormat == "扩展帧", item.FrameType == "远程帧", parsedId));
-        }
-        _compiledAdvancedFilters = compiled.ToArray();
     }
 
     private void RebuildVisibleFrames()
@@ -1019,7 +976,31 @@ public partial class MainWindow : Window
             FramesGrid.ScrollIntoView(_visibleFrames[^1]);
     }
 
-    private void AdvancedFilterButton_Click(object sender, RoutedEventArgs e) => AdvancedFilterPopup.IsOpen = !AdvancedFilterPopup.IsOpen;
+    private static AdvancedFilterItem CloneFilter(AdvancedFilterItem item) => new()
+    {
+        Enabled = item.Enabled, FrameFormat = item.FrameFormat, FrameType = item.FrameType, Id = item.Id
+    };
+
+    private void AdvancedFilterButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (AdvancedFilterPopup.IsOpen)
+        {
+            AdvancedFilterPopup.IsOpen = false;
+            return;
+        }
+
+        AdvancedFilterItems.Clear();
+        _suggestedFilters.Clear();
+        foreach (var item in _savedFilters) AdvancedFilterItems.Add(CloneFilter(item));
+        foreach (var item in AdvancedFilterService.Candidates(_allFrames.ToArray(), DbcMessages, _savedFilters))
+        {
+            _suggestedFilters.Add(item);
+            AdvancedFilterItems.Add(item);
+        }
+        FilterError.Text = string.Empty;
+        AdvancedFilterPopup.IsOpen = true;
+        if (AdvancedFilterItems.Count > 0) AdvancedFilterGrid.ScrollIntoView(AdvancedFilterItems[0]);
+    }
 
     private void HideTxButton_Click(object sender, RoutedEventArgs e)
     {
@@ -1039,28 +1020,61 @@ public partial class MainWindow : Window
         SetStatus(_hideRxFrames ? "已隐藏接收帧" : "已恢复显示接收帧");
     }
 
-    private void AddFilterRow_Click(object sender, RoutedEventArgs e) => AdvancedFilterItems.Add(new AdvancedFilterItem());
+    private void AddFilterRow_Click(object sender, RoutedEventArgs e)
+    {
+        var item = new AdvancedFilterItem();
+        AdvancedFilterItems.Insert(0, item);
+        AdvancedFilterGrid.SelectedItem = item;
+        AdvancedFilterGrid.ScrollIntoView(item);
+    }
 
     private void RemoveFilterRow_Click(object sender, RoutedEventArgs e)
     {
-        if (AdvancedFilterItems.Count > 0) AdvancedFilterItems.RemoveAt(AdvancedFilterItems.Count - 1);
+        if (AdvancedFilterGrid.SelectedItem is AdvancedFilterItem item) AdvancedFilterItems.Remove(item);
+    }
+
+    private void SelectFilters_Click(object sender, RoutedEventArgs e)
+    {
+        AdvancedFilterGrid.CommitEdit(DataGridEditingUnit.Row, true);
+        foreach (var item in AdvancedFilterItems)
+            item.Enabled = sender == SelectFilterIds && !string.IsNullOrWhiteSpace(item.Id);
+        AdvancedFilterGrid.Items.Refresh();
+        FilterError.Text = string.Empty;
     }
 
     private void ApplyAdvancedFilter_Click(object sender, RoutedEventArgs e)
     {
         AdvancedFilterGrid.CommitEdit(DataGridEditingUnit.Cell, true);
         AdvancedFilterGrid.CommitEdit(DataGridEditingUnit.Row, true);
-        _advancedFilterEnabled = AdvancedFilterItems.Count > 0;
-        CompileAdvancedFilters();
+        var invalid = AdvancedFilterItems.FirstOrDefault(i => i.Enabled && !FilterKey.TryParse(i, out _));
+        if (invalid is not null)
+        {
+            FilterError.Text = $"请检查{invalid.FrameFormat} ID（十六进制）";
+            AdvancedFilterGrid.SelectedItem = invalid;
+            AdvancedFilterGrid.ScrollIntoView(invalid);
+            return;
+        }
+        var items = AdvancedFilterItems.Where(i => i.Enabled || !_suggestedFilters.Contains(i)).ToList();
+        if (items.Count > 999)
+        {
+            FilterError.Text = "最多保存 999 条条件，请减少勾选或删除多余条件";
+            return;
+        }
+        _savedFilters.Clear();
+        _savedFilters.AddRange(items.Select(CloneFilter));
+        _filter.Compile(_savedFilters);
+        _advancedFilterEnabled = _filter.Count > 0;
         SetToggleStyle(AdvancedFilterButton, _advancedFilterEnabled);
         AdvancedFilterPopup.IsOpen = false;
         RebuildVisibleFrames();
         ScheduleSaveSettings();
-        SetStatus(_advancedFilterEnabled ? $"高级筛选已应用，共 {AdvancedFilterItems.Count} 条条件" : "高级筛选无条件，已关闭");
+        SetStatus(_advancedFilterEnabled ? $"高级筛选已应用，共 {_filter.Count} 条条件" : "高级筛选无条件，已关闭");
     }
 
     private void ClearAdvancedFilter_Click(object sender, RoutedEventArgs e)
     {
+        foreach (var item in _savedFilters) item.Enabled = false;
+        _filter.Compile(_savedFilters);
         _advancedFilterEnabled = false;
         SetToggleStyle(AdvancedFilterButton, false);
         AdvancedFilterPopup.IsOpen = false;

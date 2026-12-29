@@ -220,3 +220,38 @@ if (Math.Abs(tempB.PhysicalValue - 65) > 1e-6)
     throw new InvalidOperationException($"TempB 往返异常：{tempB.PhysicalValue}");
 
 Console.WriteLine($"PASS: DBC 解析与编解码（Intel/Motorola、值表、扩展帧、多路复用）验证通过。");
+
+// 高级筛选：缓存、DBC、手动输入应使用相同的帧标识。
+var faultFrame = new CanFrame { Id = 0x580 };
+var remoteFault = faultFrame with { Remote = true };
+var extendedFault = faultFrame with { Extended = true };
+var manualFilter = new AdvancedFilterItem { Id = "0x0580" };
+var choices = AdvancedFilterService.Candidates(
+    [faultFrame, faultFrame, remoteFault, extendedFault],
+    [new DbcMessage { Id = 0x580 }, new DbcMessage { Id = 0x594 }], [manualFilter]).ToList();
+if (choices.Count != 3 || choices.Any(i => i.Enabled) || choices.Last().Id != "594")
+    throw new InvalidOperationException("高级筛选候选 ID 去重、排序或默认状态错误。");
+var filterService = new AdvancedFilterService();
+choices.Last().Enabled = true;
+filterService.Compile([manualFilter, .. choices]);
+if (filterService.Count != 2 || !filterService.Matches(faultFrame) ||
+    !filterService.Matches(new CanFrame { Id = 0x594 }) || filterService.Matches(remoteFault) ||
+    filterService.Matches(extendedFault) || filterService.Matches(new CanFrame { Id = 0x614 }))
+    throw new InvalidOperationException("高级筛选多选或帧类型匹配错误。");
+filterService.Compile([new AdvancedFilterItem { FrameType = "远程帧" }]);
+if (!filterService.Matches(remoteFault) || filterService.Matches(faultFrame) ||
+    FilterKey.TryParse(new AdvancedFilterItem { Id = "800" }, out _) ||
+    FilterKey.TryParse(new AdvancedFilterItem { Id = "0x" }, out _) ||
+    FilterKey.TryParse(new AdvancedFilterItem { FrameFormat = "扩展帧", Id = "20000000" }, out _))
+    throw new InvalidOperationException("高级筛选通配或范围校验错误。");
+var filterPath = Path.ChangeExtension(output, ".filter.ini");
+ConfigIniService.Save(filterPath, new AppSettings { AdvancedFilterEnabled = true, AdvancedFilterItems = choices });
+var restoredFilters = ConfigIniService.Load(filterPath).AdvancedFilterItems!;
+if (!restoredFilters.Select(i => i.Enabled).SequenceEqual(choices.Select(i => i.Enabled)))
+    throw new InvalidOperationException("INI 勾选状态往返错误。");
+File.WriteAllText(filterPath, "[AdvancedFilter]\nEnabled=True\nCount=1\n[AdvancedFilter.0]\nId=580\n");
+if (ConfigIniService.Load(filterPath).AdvancedFilterItems?.Single().Enabled != true)
+    throw new InvalidOperationException("旧版 INI 筛选条件应默认启用。");
+Console.WriteLine("PASS: 高级筛选候选 ID、多选、通配、帧类型和 INI 兼容性验证通过。");
+
+await UpdateTests.RunAsync(args.Length == 2 && args[0] == "--package" ? args[1] : null);

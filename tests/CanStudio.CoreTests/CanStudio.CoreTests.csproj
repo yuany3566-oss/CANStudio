@@ -11,6 +11,8 @@
     <Compile Include="..\..\src\CanStudio.App\Models\CanFrame.cs" Link="CanFrame.cs" />
     <Compile Include="..\..\src\CanStudio.App\Models\CurveSeriesConfig.cs" Link="CurveSeriesConfig.cs" />
     <Compile Include="..\..\src\CanStudio.App\Models\DbcModels.cs" Link="DbcModels.cs" />
+    <Compile Include="..\..\src\CanStudio.App\Services\GitHubUpdateService.cs" Link="GitHubUpdateService.cs" />
+    <Compile Include="..\..\src\CanStudio.App\Services\AdvancedFilterService.cs" Link="AdvancedFilterService.cs" />
     <Compile Include="..\..\src\CanStudio.App\Services\AdvancedListTextService.cs" Link="AdvancedListTextService.cs" />
     <Compile Include="..\..\src\CanStudio.App\Services\AppSettingsService.cs" Link="AppSettingsService.cs" />
     <Compile Include="..\..\src\CanStudio.App\Services\ConfigIniService.cs" Link="ConfigIniService.cs" />

@@ -89,6 +89,7 @@ public static class ConfigIniService
         {
             var f = filterItems[i];
             sb.AppendLine($"[AdvancedFilter.{i}]");
+            sb.AppendLine($"Enabled={f.Enabled}");
             sb.AppendLine($"FrameFormat={Escape(f.FrameFormat)}");
             sb.AppendLine($"FrameType={Escape(f.FrameType)}");
             sb.AppendLine($"Id={Escape(f.Id)}");
@@ -243,6 +244,7 @@ public static class ConfigIniService
             if (!sections.ContainsKey(sec)) continue;
             filterList.Add(new AdvancedFilterItem
             {
+                Enabled = GetBool(sec, "Enabled", true),
                 FrameFormat = GetStr(sec, "FrameFormat") ?? "标准帧",
                 FrameType = GetStr(sec, "FrameType") ?? "数据帧",
                 Id = GetStr(sec, "Id") ?? string.Empty
